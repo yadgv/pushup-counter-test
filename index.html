@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Push-up counter test</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#101010;color:#fff;font:18px/1.4 system-ui,sans-serif;overflow:hidden}
+[hidden]{display:none!important}
+#stage{position:fixed;inset:0}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.mirror{transform:scaleX(-1)}
+#hud{position:absolute;inset:0;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;justify-content:space-between;align-items:center;text-shadow:0 2px 12px #000}
+#count{font-size:min(42vw,42vh);font-weight:800;line-height:.9;font-variant-numeric:tabular-nums}
+#msg{font-size:clamp(26px,7vw,48px);font-weight:700;text-align:center}
+#info{font-size:14px}
+.row{display:flex;gap:12px}
+button{min-height:52px;padding:0 26px;border:0;border-radius:12px;background:#ff5a1f;color:#101010;font:700 18px system-ui,sans-serif}
+button.quiet{background:#333;color:#fff}
+.panel{position:fixed;inset:0;overflow:auto;background:#101010;padding:max(32px,env(safe-area-inset-top)) 24px 32px}
+.panel>*{max-width:480px;margin-inline:auto}
+h1{font-size:34px;line-height:1.1;margin-top:0}
+li{margin-bottom:8px}
+#error{color:#ffb09a}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline muted></video>
+  <canvas id="canvas"></canvas>
+  <div id="hud">
+    <div id="info"></div>
+    <div id="count">0</div>
+    <div id="msg" role="status"></div>
+    <div class="row"><button class="quiet" id="flip">Flip camera</button><button id="stop">Finish</button></div>
+  </div>
+</div>
+
+<div class="panel" id="intro">
+  <h1>Push-up counter test</h1>
+  <ol>
+    <li>Lean the phone against something low, about 2 metres away.</li>
+    <li>Turn it sideways and get side-on to it, so it sees your head, arms and hips.</li>
+    <li>Start with straight arms. Go down until your elbows are bent about 90 degrees, then all the way up.</li>
+  </ol>
+  <p>You'll hear a beep for each counted rep and a low buzz if you didn't go low enough. The video stays on this phone.</p>
+  <button id="start">Start camera</button>
+  <p id="error" role="alert"></p>
+</div>
+
+<div class="panel" id="result" hidden>
+  <h1 id="rTitle"></h1>
+  <p id="rText"></p>
+  <button id="again">Go again</button>
+</div>
+
+<script src="counter.js"></script>
+<script type="module">
+const LIB = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
+let landmarker, counter, last, facing = 'user', running = false, audio, wake, frames = 0, startT = 0, flash = 0;
+
+async function loadAI() {
+  if (landmarker) return;
+  const { FilesetResolver, PoseLandmarker } = await import(LIB + '/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks(LIB + '/wasm');
+  const make = delegate => PoseLandmarker.createFromOptions(files, {
+    baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1,
+  });
+  try { landmarker = await make('GPU'); } catch { landmarker = await make('CPU'); }
+}
+
+async function openCamera() {
+  video.srcObject?.getTracks().forEach(t => t.stop());
+  video.srcObject = await navigator.mediaDevices.getUserMedia({
+    audio: false, video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } },
+  });
+  await video.play();
+  [video, canvas].forEach(e => e.classList.toggle('mirror', facing === 'user'));
+}
+
+function beep(freq, ms, type = 'sine') {
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.4, t); g.gain.exponentialRampToValueAtTime(0.001, t + ms / 1000);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + ms / 1000);
+}
+
+function draw(lm) {
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  if (!lm || !last.side) return;
+  const pts = last.side.map(i => [lm[i].x * canvas.width, lm[i].y * canvas.height]);
+  const [sh, el, wr, hip] = pts;
+  ctx.lineWidth = 6; ctx.lineCap = 'round';
+  ctx.strokeStyle = last.phase === 'waiting' ? '#aaa' : last.phase === 'low' ? '#4be37a' : '#ff5a1f';
+  ctx.beginPath(); ctx.moveTo(...wr); ctx.lineTo(...el); ctx.lineTo(...sh); ctx.lineTo(...hip); ctx.stroke();
+}
+
+let lastFrame = -1;
+function loop() {
+  if (!running) return;
+  if (video.readyState >= 2 && video.currentTime !== lastFrame) {
+    lastFrame = video.currentTime;
+    const t = performance.now();
+    const lm = landmarker.detectForVideo(video, t).landmarks[0];
+    last = counter.update(lm, t, video.videoWidth / video.videoHeight);
+    frames++;
+    draw(lm);
+    if (last.event === 'ready') beep(660, 120);
+    if (last.event === 'rep') beep(990, 160);
+    if (last.event === 'shallow') beep(160, 350, 'square');
+    // Keep "Good" and "Go lower" up long enough to read.
+    if (['rep', 'shallow', 'ready'].includes(last.event)) { flash = t + 700; $('msg').textContent = last.message; }
+    else if (t > flash) $('msg').textContent = last.message;
+    $('count').textContent = last.reps;
+    const fps = Math.round(frames / ((t - startT) / 1000));
+    $('info').textContent = `Elbow ${last.angle === null ? '-' : Math.round(last.angle) + '°'} · ${fps} frames/s · ${last.shallow} too shallow`;
+  }
+  requestAnimationFrame(loop);
+}
+
+async function keepAwake() {
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (running && !document.hidden) { keepAwake(); video.play().catch(() => {}); }
+});
+
+async function start() {
+  const b = $('start');
+  b.disabled = true; $('error').textContent = '';
+  try {
+    audio ??= new AudioContext();
+    audio.resume();
+    if (!navigator.mediaDevices) throw new Error('The camera only works on a secure (https) link.');
+    b.textContent = 'Opening camera…';
+    await openCamera();
+    b.textContent = 'Loading AI (first time takes a bit)…';
+    await loadAI();
+    counter = createCounter();
+    last = { reps: 0, shallow: 0, depths: [] };
+    frames = 0; startT = performance.now(); flash = 0;
+    $('intro').hidden = $('result').hidden = true;
+    running = true; keepAwake(); loop();
+  } catch (e) {
+    video.srcObject?.getTracks().forEach(t => t.stop());
+    $('intro').hidden = false; $('result').hidden = true;
+    $('error').textContent = e.name === 'NotAllowedError'
+      ? 'Camera access was blocked. Allow it in your browser settings and try again.'
+      : `Couldn't start: ${e.message}`;
+  }
+  b.disabled = false; b.textContent = 'Start camera';
+}
+
+$('start').onclick = $('again').onclick = start;
+$('flip').onclick = async () => {
+  const old = facing;
+  facing = facing === 'user' ? 'environment' : 'user';
+  try { await openCamera(); }
+  catch { facing = old; await openCamera().catch(() => { $('msg').textContent = 'Camera stopped. Reload the page.'; }); }
+};
+$('stop').onclick = () => {
+  running = false; wake?.release();
+  video.srcObject?.getTracks().forEach(t => t.stop());
+  const fps = Math.round(frames / ((performance.now() - startT) / 1000));
+  $('rTitle').textContent = `I counted ${last.reps}`;
+  $('rText').textContent = `Too shallow: ${last.shallow}. Lowest elbow angle per rep: ${last.depths.map(d => d + '°').join(', ') || 'none'}. Speed: ${fps} frames/s. Screenshot this and note how many you really did.`;
+  $('result').hidden = false;
+};
+</script>
+</body>
+</html>
