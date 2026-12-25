@@ -2,7 +2,8 @@
 // Landmarks are MediaPipe Pose points, x/y from 0 to 1, y pointing down.
 const RULES = {
   up: 150,        // elbow angle that counts as arms straight
-  down: 100,      // elbow angle that counts as low enough
+  down: 90,       // elbow angle that counts as low enough
+  lowReadings: 2, // readings in a row at that depth, so one shaky reading can't pass a half rep
   dipStart: 130,  // bending past this and coming back up without reaching `down` is a shallow rep
   minVisible: 0.5,
   maxTilt: 45,    // shoulder-to-hip line must be within this many degrees of flat
@@ -19,8 +20,8 @@ function angleAt(a, b, c) {
 }
 
 function createCounter(rules = RULES) {
-  const s = { reps: 0, shallow: 0, depths: [], phase: 'waiting', angle: null, side: null };
-  let lastT = null, goodT = null, dipT = 0, lowest = 180;
+  const s = { reps: 0, shallow: 0, depths: [], shallowDepths: [], phase: 'waiting', angle: null, side: null };
+  let lastT = null, goodT = null, dipT = 0, lowest = 180, lowCount = 0;
 
   function notReady(t, message) {
     if (goodT === null || t - goodT > rules.lostMs) { s.phase = 'waiting'; s.angle = null; }
@@ -50,16 +51,18 @@ function createCounter(rules = RULES) {
       if (s.angle > rules.up) { s.phase = 'up'; event = 'ready'; message = 'Go!'; }
     } else if (s.phase === 'up') {
       message = 'Down';
-      if (s.angle < rules.dipStart) { s.phase = 'dipping'; dipT = t; lowest = s.angle; }
-    } else {
+      if (s.angle < rules.dipStart) { s.phase = 'dipping'; dipT = t; lowest = s.angle; lowCount = 0; }
+    }
+    if (s.phase === 'dipping' || s.phase === 'low') {
       lowest = Math.min(lowest, s.angle);
-      if (s.phase === 'dipping' && s.angle < rules.down) { s.phase = 'low'; event = 'low'; }
+      lowCount = s.angle <= rules.down ? lowCount + 1 : 0;
+      if (s.phase === 'dipping' && lowCount >= rules.lowReadings) { s.phase = 'low'; event = 'low'; }
       message = s.phase === 'low' ? 'Up!' : 'Lower';
       if (s.angle > rules.up) {
         if (s.phase === 'low' && t - dipT >= rules.minRepMs) {
           s.reps++; s.depths.push(Math.round(lowest)); event = 'rep'; message = 'Good';
         } else if (s.phase === 'dipping') {
-          s.shallow++; event = 'shallow'; message = 'Go lower';
+          s.shallow++; s.shallowDepths.push(Math.round(lowest)); event = 'shallow'; message = 'Go lower';
         }
         s.phase = 'up';
       }

@@ -38,7 +38,7 @@ li{margin-bottom:8px}
 </div>
 
 <div class="panel" id="intro">
-  <h1>Push-up counter test</h1>
+  <h1>Push-up counter test 2</h1>
   <ol>
     <li>Lean the phone against something low, about 2 metres away.</li>
     <li>Turn it sideways and get side-on to it, so it sees your head, arms and hips.</li>
@@ -55,7 +55,7 @@ li{margin-bottom:8px}
   <button id="again">Go again</button>
 </div>
 
-<script src="counter.js"></script>
+<script src="counter.js?v=2"></script>
 <script type="module">
 const LIB = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
@@ -141,7 +141,7 @@ async function start() {
     b.textContent = 'Loading AI (first time takes a bit)…';
     await loadAI();
     counter = createCounter();
-    last = { reps: 0, shallow: 0, depths: [] };
+    last = { reps: 0, shallow: 0, depths: [], shallowDepths: [] };
     frames = 0; startT = performance.now(); flash = 0;
     $('intro').hidden = $('result').hidden = true;
     running = true; keepAwake(); loop();
@@ -167,7 +167,7 @@ $('stop').onclick = () => {
   video.srcObject?.getTracks().forEach(t => t.stop());
   const fps = Math.round(frames / ((performance.now() - startT) / 1000));
   $('rTitle').textContent = `I counted ${last.reps}`;
-  $('rText').textContent = `Too shallow: ${last.shallow}. Lowest elbow angle per rep: ${last.depths.map(d => d + '°').join(', ') || 'none'}. Speed: ${fps} frames/s. Screenshot this and note how many you really did.`;
+  $('rText').textContent = `Too shallow: ${last.shallow} (${last.shallowDepths.map(d => d + '°').join(', ') || 'none'}). Lowest elbow angle per rep: ${last.depths.map(d => d + '°').join(', ') || 'none'}. Speed: ${fps} frames/s. Screenshot this and note how many you really did.`;
   $('result').hidden = false;
 };
 </script>

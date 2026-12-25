@@ -44,3 +44,16 @@ test('leaving the view keeps the count', () => {
   for (let t = a.t; t < a.t + 3000; t += 66) c.update(null, t, 1);
   assert.equal(run(c, 2, 75, { t0: a.t + 3000 }).reps, 5);
 });
+test('just short of full depth is shallow', () => {
+  const r = run(createCounter(), 5, 95, { noise: 3 });
+  assert.equal(r.reps, 0); assert.equal(r.shallow, 5);
+});
+test('one shaky reading cannot turn a half rep into a full one', () => {
+  const c = createCounter();
+  let r;
+  [170, 170, 140, 120, 105, 60, 105, 120, 140, 170, 170, 170].forEach((a, i) => r = c.update(pose(a), i * 100, 1));
+  assert.equal(r.reps, 0); assert.equal(r.shallow, 1);
+});
+test('full reps still count at the stricter depth', () => {
+  for (const fps of [8, 15, 30]) assert.equal(run(createCounter(), 10, 80, { fps, noise: 3 }).reps, 10, `${fps} fps`);
+});
